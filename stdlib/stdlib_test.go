@@ -1,4 +1,4 @@
-package scansion_test
+package stdlib_test
 
 import (
 	"database/sql"
@@ -7,7 +7,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/dacohen/scansion"
+	"github.com/dacohen/scansion/internal/fixtures"
+	"github.com/dacohen/scansion/stdlib"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -28,8 +29,8 @@ func TestSqlScan(t *testing.T) {
 		dbUrl = "host=localhost user=postgres dbname=scansion_test"
 	}
 
-	for _, testCase := range testCases {
-		t.Run(testCase.name, func(t *testing.T) {
+	for _, testCase := range fixtures.TestCases {
+		t.Run(testCase.Name, func(t *testing.T) {
 			db, err := sql.Open("pgx", dbUrl)
 			require.NoError(t, err)
 			defer db.Close()
@@ -38,15 +39,15 @@ func TestSqlScan(t *testing.T) {
 			require.NoError(t, err)
 			defer tx.Rollback()
 
-			setupSqlDb(t, setupQueries, tx)
+			setupSqlDb(t, fixtures.SetupQueries, tx)
 
-			rows, err := tx.Query(testCase.query)
+			rows, err := tx.Query(testCase.Query)
 			require.NoError(t, err)
 
-			target := reflect.New(testCase.targetType).Interface()
-			err = scansion.NewSqlScanner(rows).Scan(target)
+			target := reflect.New(testCase.TargetType).Interface()
+			err = stdlib.NewScanner(rows).Scan(target)
 			require.NoError(t, err)
-			expectedJson, err := json.MarshalIndent(testCase.expected, "", "  ")
+			expectedJson, err := json.MarshalIndent(testCase.Expected, "", "  ")
 			require.NoError(t, err)
 			actualJson, err := json.MarshalIndent(target, "", "  ")
 			require.NoError(t, err)
@@ -63,13 +64,13 @@ func TestSqlScan(t *testing.T) {
 		require.NoError(t, err)
 		defer tx.Rollback()
 
-		setupSqlDb(t, setupQueries, tx)
+		setupSqlDb(t, fixtures.SetupQueries, tx)
 
 		rows, err := tx.Query("SELECT * FROM books WHERE 1 = 0 LIMIT 1")
 		require.NoError(t, err)
 
-		var book Book
-		err = scansion.NewSqlScanner(rows).Scan(&book)
+		var book fixtures.Book
+		err = stdlib.NewScanner(rows).Scan(&book)
 		require.ErrorIs(t, err, sql.ErrNoRows)
 	})
 }
@@ -96,7 +97,7 @@ func BenchmarkSqlScan(b *testing.B) {
 	require.NoError(b, err)
 
 	var numbers []testStruct
-	err = scansion.NewSqlScanner(rows).Scan(&numbers)
+	err = stdlib.NewScanner(rows).Scan(&numbers)
 	require.NoError(b, err)
 
 	tx.Rollback()

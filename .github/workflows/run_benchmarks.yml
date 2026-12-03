@@ -22,7 +22,7 @@ jobs:
               env:
                 DATABASE_URL: "user=postgres host=postgres port=5432 password=postgres dbname=scansion_test"
               run: |
-                go test -bench 'Benchmark' | tee output.txt
+                go test -run '^$' -bench 'Benchmark' ./... | tee output.txt
             - name: Download previous benchmark data
               uses: actions/cache@v4
               with:
