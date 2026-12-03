@@ -1,4 +1,5 @@
-package scansion_test
+// Package fixtures holds the schema, seed data and expected results shared by the driver tests.
+package fixtures
 
 import (
 	"errors"
@@ -109,7 +110,7 @@ type Bookshelf struct {
 	Books []Book `db:"books"`
 }
 
-var setupQueries = []string{
+var SetupQueries = []string{
 	`CREATE TYPE money_type AS (
 		number NUMERIC,
 		currency TEXT
@@ -160,24 +161,20 @@ var setupQueries = []string{
 	`INSERT INTO books_bookshelves (book_id, bookshelf_id) VALUES (1, 1), (2, 1), (3, 1), (3, 2)`,
 }
 
-func toPtr[T any](val T) *T {
-	return &val
-}
-
 func getCreatedAt() time.Time {
 	createdAt, _ := time.Parse(time.RFC3339, `2023-01-02T15:04:05Z`)
 	return createdAt.In(time.Local)
 }
 
-var testCases = []struct {
-	name       string
-	query      string
-	targetType reflect.Type
-	expected   any
+var TestCases = []struct {
+	Name       string
+	Query      string
+	TargetType reflect.Type
+	Expected   any
 }{
 	{
-		name: "single_root_row",
-		query: `SELECT
+		Name: "single_root_row",
+		Query: `SELECT
 			authors.*,
 			0 AS "scan:books",
 			books.*,
@@ -191,13 +188,13 @@ var testCases = []struct {
 		LEFT JOIN websites ON authors.website_id = websites.id
 		WHERE authors.id = 1
 		ORDER BY authors.id ASC`,
-		targetType: reflect.TypeOf(Author{}),
-		expected: Author{
+		TargetType: reflect.TypeOf(Author{}),
+		Expected: Author{
 			ID:         1,
 			Name:       "Neal Stephenson",
-			Publisher:  toPtr("HarperCollins"),
+			Publisher:  new("HarperCollins"),
 			Pseudonyms: []string{"Neal S"},
-			WebsiteID:  toPtr(int64(1)),
+			WebsiteID:  new(int64(1)),
 			Website: &Website{
 				ID:  1,
 				URL: "https://nealstephenson.com/",
@@ -228,8 +225,8 @@ var testCases = []struct {
 		},
 	},
 	{
-		name: "multiple_rows",
-		query: `SELECT
+		Name: "multiple_rows",
+		Query: `SELECT
 			authors.*,
 			0 AS "scan:books",
 			books.*,
@@ -242,14 +239,14 @@ var testCases = []struct {
 		LEFT JOIN cities ON authors.hometown_id = cities.id
 		LEFT JOIN websites ON authors.website_id = websites.id
 		ORDER BY authors.id ASC`,
-		targetType: reflect.TypeOf([]Author{}),
-		expected: &[]Author{
+		TargetType: reflect.TypeOf([]Author{}),
+		Expected: &[]Author{
 			{
 				ID:         1,
 				Name:       "Neal Stephenson",
-				Publisher:  toPtr("HarperCollins"),
+				Publisher:  new("HarperCollins"),
 				Pseudonyms: []string{"Neal S"},
-				WebsiteID:  toPtr(int64(1)),
+				WebsiteID:  new(int64(1)),
 				Website: &Website{
 					ID:  1,
 					URL: "https://nealstephenson.com/",
@@ -282,7 +279,7 @@ var testCases = []struct {
 				ID:         2,
 				Name:       "James Joyce",
 				Pseudonyms: []string{"Jamie J", "JJ"},
-				HometownID: toPtr(int64(1)),
+				HometownID: new(int64(1)),
 				Hometown: &City{
 					ID:      1,
 					Name:    "Dublin",
@@ -306,8 +303,8 @@ var testCases = []struct {
 		},
 	},
 	{
-		name: "deep_load",
-		query: `SELECT
+		Name: "deep_load",
+		Query: `SELECT
 			authors.*,
 			0 AS "scan:books",
 			books.*,
@@ -324,14 +321,14 @@ var testCases = []struct {
 		JOIN books_bookshelves bbs ON bbs.book_id = books.id
 		JOIN bookshelves ON bbs.bookshelf_id = bookshelves.id
 		ORDER BY authors.id ASC`,
-		targetType: reflect.TypeOf([]Author{}),
-		expected: &[]Author{
+		TargetType: reflect.TypeOf([]Author{}),
+		Expected: &[]Author{
 			{
 				ID:         1,
 				Name:       "Neal Stephenson",
-				Publisher:  toPtr("HarperCollins"),
+				Publisher:  new("HarperCollins"),
 				Pseudonyms: []string{"Neal S"},
-				WebsiteID:  toPtr(int64(1)),
+				WebsiteID:  new(int64(1)),
 				Website: &Website{
 					ID:  1,
 					URL: "https://nealstephenson.com/",
@@ -376,7 +373,7 @@ var testCases = []struct {
 				ID:         2,
 				Name:       "James Joyce",
 				Pseudonyms: []string{"Jamie J", "JJ"},
-				HometownID: toPtr(int64(1)),
+				HometownID: new(int64(1)),
 				Hometown: &City{
 					ID:      1,
 					Name:    "Dublin",
@@ -410,14 +407,14 @@ var testCases = []struct {
 		},
 	},
 	{
-		name: "by_book",
-		query: `SELECT books.*, 0 AS "scan:authors", authors.*, 0 AS "scan:authors.website", websites.*
+		Name: "by_book",
+		Query: `SELECT books.*, 0 AS "scan:authors", authors.*, 0 AS "scan:authors.website", websites.*
 		FROM books
 		JOIN authors ON books.author_id = authors.id
 		LEFT JOIN websites ON authors.website_id = websites.id
 		ORDER BY books.id ASC`,
-		targetType: reflect.TypeOf([]Book{}),
-		expected: []Book{
+		TargetType: reflect.TypeOf([]Book{}),
+		Expected: []Book{
 			{
 				ID:       1,
 				AuthorID: 1,
@@ -429,9 +426,9 @@ var testCases = []struct {
 				Author: Author{
 					ID:         1,
 					Name:       "Neal Stephenson",
-					Publisher:  toPtr("HarperCollins"),
+					Publisher:  new("HarperCollins"),
 					Pseudonyms: []string{"Neal S"},
-					WebsiteID:  toPtr(int64(1)),
+					WebsiteID:  new(int64(1)),
 					Website: &Website{
 						ID:  1,
 						URL: "https://nealstephenson.com/",
@@ -452,9 +449,9 @@ var testCases = []struct {
 				Author: Author{
 					ID:         1,
 					Name:       "Neal Stephenson",
-					Publisher:  toPtr("HarperCollins"),
+					Publisher:  new("HarperCollins"),
 					Pseudonyms: []string{"Neal S"},
-					WebsiteID:  toPtr(int64(1)),
+					WebsiteID:  new(int64(1)),
 					Website: &Website{
 						ID:  1,
 						URL: "https://nealstephenson.com/",
@@ -476,7 +473,7 @@ var testCases = []struct {
 					ID:         2,
 					Name:       "James Joyce",
 					Pseudonyms: []string{"Jamie J", "JJ"},
-					HometownID: toPtr(int64(1)),
+					HometownID: new(int64(1)),
 					Timestamps: Timestamps{
 						CreatedAt: getCreatedAt(),
 					},
@@ -485,8 +482,8 @@ var testCases = []struct {
 		},
 	},
 	{
-		name: "recursive_slices",
-		query: `SELECT websites.*,
+		Name: "recursive_slices",
+		Query: `SELECT websites.*,
 			0 AS "scan:author",
 			authors.*,
 			0 AS "scan:author.books",
@@ -495,16 +492,16 @@ var testCases = []struct {
 		JOIN authors ON authors.website_id = websites.id
 		JOIN books ON books.author_id = authors.id
 		WHERE websites.id = 1`,
-		targetType: reflect.TypeOf(Website{}),
-		expected: &Website{
+		TargetType: reflect.TypeOf(Website{}),
+		Expected: &Website{
 			ID:  1,
 			URL: "https://nealstephenson.com/",
 			Author: Author{
 				ID:         1,
 				Name:       "Neal Stephenson",
-				Publisher:  toPtr("HarperCollins"),
+				Publisher:  new("HarperCollins"),
 				Pseudonyms: []string{"Neal S"},
-				WebsiteID:  toPtr(int64(1)),
+				WebsiteID:  new(int64(1)),
 				Books: []Book{
 					{
 						ID:       1,

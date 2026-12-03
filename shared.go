@@ -1,181 +1,297 @@
 package scansion
 
 import (
-	"errors"
-	"fmt"
 	"reflect"
-	"strings"
 )
 
-func buildResult(v any, fieldMap fieldMap) error {
-	val := reflect.ValueOf(v)
-	if val.Kind() == reflect.Pointer {
-		val = val.Elem()
-	}
-
-	if val.Kind() == reflect.Slice {
-		sliceElem := reflect.New(val.Type().Elem()).Elem()
-		if err := buildHelper(fieldMap, nil, sliceElem); err != nil {
-			return err
-		}
-		if err := sliceMerge(fieldMap, val, sliceElem); err != nil {
-			return err
-		}
-	} else {
-		if err := buildHelper(fieldMap, nil, val); err != nil {
-			return err
-		}
-	}
-
-	return nil
+// record is one distinct struct instance, identified by its pk within its parent.
+type record struct {
+	ptr      reflect.Value // *T
+	children []*group      // indexed by node.children; nil until a child is seen
 }
 
-func buildHelper(fieldMap fieldMap, path []string, target reflect.Value) error {
-	for _, childName := range getChildren(fieldMap, path) {
-		newPath := append(path, childName)
-		childPath := strings.Join(newPath, ".")
-		childField := fieldMap.Map[childPath]
-
-		if childField.Flat && childField.ScannedValue.IsValid() {
-			target.FieldByIndex(childField.StructIdx).Set(childField.ScannedValue)
-		}
-
-		childType := childField.Type
-		if childType.Kind() == reflect.Pointer {
-			childType = childType.Elem()
-		}
-
-		var childTarget reflect.Value
-		switch childType.Kind() {
-		case reflect.Slice:
-			childTarget = reflect.New(childField.Type.Elem()).Elem()
-		case reflect.Struct:
-			if childField.Flat {
-				childTarget = childField.ScannedValue
-			} else {
-				localTarget := target
-				if localTarget.Kind() == reflect.Pointer {
-					localTarget = localTarget.Elem()
-				}
-
-				if localTarget.IsValid() {
-					childTarget = localTarget.FieldByIndex(childField.StructIdx)
-				}
-			}
-		case reflect.Pointer:
-			fallthrough
-		default:
-			childTarget = childField.ScannedValue
-		}
-
-		if err := buildHelper(fieldMap, newPath, childTarget); err != nil {
-			return err
-		}
-
-		if childTarget.IsValid() && !childTarget.IsZero() {
-			localTarget := target
-			if localTarget.Kind() == reflect.Pointer {
-				if !localTarget.Elem().IsValid() {
-					localTarget.Set(reflect.New(localTarget.Type().Elem()))
-				}
-				localTarget = localTarget.Elem()
-			}
-
-			if localTarget.Kind() == reflect.Struct {
-				targetField := localTarget.FieldByIndex(childField.StructIdx)
-				if targetField.Kind() == reflect.Slice {
-					if err := sliceMerge(fieldMap, targetField, childTarget); err != nil {
-						return err
-					}
-				} else {
-					targetField.Set(childTarget)
-				}
-			} else {
-				return fmt.Errorf("unexpected kind: %s", target.Kind())
-			}
-		}
-	}
-
-	return nil
+// group holds the distinct child records of one relation, in first-seen order.
+type group struct {
+	order []*record
+	byKey map[any]*record // only used for slice relations
 }
 
-func sliceMerge(fieldMap fieldMap, slice, elem reflect.Value) error {
-	if slice.Kind() != reflect.Slice {
-		return errors.New("first argument must be a slice")
+type accumulator struct {
+	plan    *plan
+	binding *binding
+	targets []any
+	root    group
+	recs    []*record // per active node, the record matched in the current row
+	rootPtr reflect.Value
+}
+
+// scanRows reads every row from rows into v (a pointer to a struct or a slice of
+// structs). Rows are accumulated into records keyed by pk per relation, and the
+// result is assembled once all rows are read.
+//
+// found is false when the result set was empty; callers translate that into
+// their driver's own "no rows" error.
+func scanRows(r Rows, v any) (found bool, err error) {
+	dst := reflect.ValueOf(v)
+	if dst.Kind() != reflect.Pointer || dst.IsNil() {
+		return false, errBadTarget
+	}
+	dst = dst.Elem()
+	rootType := dst.Type()
+	isSlice := rootType.Kind() == reflect.Slice
+	if isSlice {
+		rootType = rootType.Elem()
+	}
+	if rootType.Kind() != reflect.Struct {
+		return false, errBadTarget
 	}
 
-	if slice.Type().Elem() != elem.Type() {
-		return errors.New("both values must have the same primitve type")
+	p, err := getPlan(rootType, isSlice)
+	if err != nil {
+		return false, err
 	}
 
-	startingSliceLen := slice.Len()
-	for i := range startingSliceLen {
-		sliceVal := slice.Index(i)
-		slicePk, err := fieldMap.getPkValue(sliceVal)
-		if err != nil {
-			return err
-		}
-		elemPk, err := fieldMap.getPkValue(elem)
-		if err != nil {
-			return err
-		}
-
-		if !slicePk.Equal(elemPk) {
-			// Only append if we're out of options
-			if i == startingSliceLen-1 {
-				slice.Set(reflect.Append(slice, elem))
+	var acc *accumulator
+	for r.Next() {
+		if acc == nil {
+			// Bind lazily so an empty result reports "no rows" rather than a column mismatch.
+			names, err := r.Columns()
+			if err != nil {
+				return false, err
 			}
+			b, err := p.bind(names)
+			if err != nil {
+				return false, err
+			}
+			acc = newAccumulator(p, b)
+			if !isSlice {
+				// Fill the caller's struct in place so unselected fields are preserved.
+				acc.rootPtr = dst.Addr()
+			}
+		}
+
+		if err := r.Scan(acc.targets...); err != nil {
+			return false, err
+		}
+		acc.addRow()
+	}
+	if err := r.Err(); err != nil {
+		return false, err
+	}
+	if acc == nil {
+		return false, nil
+	}
+
+	acc.build(dst, isSlice)
+	return true, nil
+}
+
+func newAccumulator(p *plan, b *binding) *accumulator {
+	acc := &accumulator{
+		plan:    p,
+		binding: b,
+		targets: make([]any, len(b.cols)),
+		recs:    make([]*record, len(b.active)),
+	}
+	for i, c := range b.cols {
+		if c.marker {
+			acc.targets[i] = new(any)
+		} else {
+			acc.targets[i] = reflect.New(c.scanType).Interface()
+		}
+	}
+	return acc
+}
+
+func (a *accumulator) addRow() {
+	for i := range a.binding.active {
+		an := &a.binding.active[i]
+		n := an.node
+
+		var g *group
+		if an.parent < 0 {
+			g = &a.root
+		} else {
+			parent := a.recs[an.parent]
+			if parent == nil {
+				a.recs[i] = nil
+				continue
+			}
+			if parent.children == nil {
+				parent.children = make([]*group, len(n.parent.children))
+			}
+			g = parent.children[n.childIdx]
+			if g == nil {
+				g = &group{}
+				parent.children[n.childIdx] = g
+			}
+		}
+
+		var key any
+		if an.pkCol >= 0 {
+			k, isNull := keyOf(a.targets[an.pkCol])
+			if isNull {
+				a.recs[i] = nil
+				continue
+			}
+			key = k
+		} else if n.optional && len(an.cols) > 0 && a.allNull(an.cols) {
+			a.recs[i] = nil
 			continue
 		}
 
-		for fieldIdx := 0; fieldIdx < elem.NumField(); fieldIdx++ {
-			sliceValField := sliceVal.Field(fieldIdx)
-			elemField := elem.Field(fieldIdx)
-			if elemField.Kind() == reflect.Slice && elemField.Type().Elem().Kind() == reflect.Struct {
-				for elemIdx := 0; elemIdx < elemField.Len(); elemIdx++ {
-					if err := sliceMerge(fieldMap, sliceValField, elemField.Index(elemIdx)); err != nil {
-						return err
-					}
-				}
-			} else if elemField.Kind() == reflect.Struct {
-				if err := structMerge(fieldMap, sliceValField, elemField); err != nil {
-					return err
-				}
+		var rec *record
+		if n.kind == reflect.Slice {
+			if g.byKey == nil {
+				g.byKey = make(map[any]*record)
+			}
+			rec = g.byKey[key]
+		} else if len(g.order) > 0 {
+			// Single-valued relation: the first record seen wins.
+			rec = g.order[0]
+		}
+
+		if rec == nil {
+			rec = a.newRecord(an, len(a.root.order) == 0 && an.parent < 0)
+			g.order = append(g.order, rec)
+			if g.byKey != nil {
+				g.byKey[key] = rec
 			}
 		}
+		a.recs[i] = rec
 	}
-
-	if slice.Len() == 0 {
-		slice.Set(reflect.Append(slice, elem))
-	}
-
-	return nil
 }
 
-func structMerge(fieldMap fieldMap, origStruct, newStruct reflect.Value) error {
-	if origStruct.Kind() != reflect.Struct {
-		return errors.New("first argument must be a struct")
+func (a *accumulator) newRecord(an *activeNode, useRootPtr bool) *record {
+	rec := &record{}
+	if useRootPtr && a.rootPtr.IsValid() {
+		rec.ptr = a.rootPtr
+	} else {
+		rec.ptr = reflect.New(an.node.typ)
 	}
+	val := rec.ptr.Elem()
 
-	if origStruct.Type() != newStruct.Type() {
-		return errors.New("both values must have the same primitve type")
-	}
-
-	for fieldIdx := 0; fieldIdx < origStruct.NumField(); fieldIdx++ {
-		sliceValField := origStruct.Field(fieldIdx)
-		elemField := newStruct.Field(fieldIdx)
-		if sliceValField.Kind() == reflect.Struct {
-			if err := structMerge(fieldMap, sliceValField, elemField); err != nil {
-				return err
+	for _, ci := range an.cols {
+		c := &a.binding.cols[ci]
+		src := reflect.ValueOf(a.targets[ci]).Elem()
+		if c.nullable {
+			if src.IsNil() {
+				continue
 			}
-		} else if sliceValField.Kind() == reflect.Slice {
-			for elemIdx := 0; elemIdx < elemField.Len(); elemIdx++ {
-				if err := sliceMerge(fieldMap, sliceValField, elemField.Index(elemIdx)); err != nil {
-					return err
-				}
-			}
+			src = src.Elem()
+		}
+		val.FieldByIndex(c.field.idx).Set(src)
+		if !c.reusable {
+			// The record now shares memory with this target; give the driver a fresh one.
+			a.targets[ci] = reflect.New(c.scanType).Interface()
 		}
 	}
+	return rec
+}
 
-	return nil
+func (a *accumulator) allNull(cols []int) bool {
+	for _, ci := range cols {
+		v := reflect.ValueOf(a.targets[ci]).Elem()
+		switch v.Kind() {
+		case reflect.Pointer, reflect.Interface, reflect.Slice, reflect.Map:
+			if !v.IsNil() {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func (a *accumulator) build(dst reflect.Value, isSlice bool) {
+	root := a.plan.root
+	if isSlice {
+		out := reflect.MakeSlice(dst.Type(), len(a.root.order), len(a.root.order))
+		for i, rec := range a.root.order {
+			out.Index(i).Set(rec.finalize(root).Elem())
+		}
+		dst.Set(out)
+		return
+	}
+	if len(a.root.order) > 0 {
+		a.root.order[0].finalize(root) // built in place via rootPtr
+	}
+}
+
+// finalize attaches accumulated children to the record's struct and returns its pointer.
+func (r *record) finalize(n *node) reflect.Value {
+	if r.children == nil {
+		return r.ptr
+	}
+	val := r.ptr.Elem()
+	for i, g := range r.children {
+		if g == nil || len(g.order) == 0 {
+			continue
+		}
+		child := n.children[i]
+		field := val.FieldByIndex(child.fieldIdx)
+		switch child.kind {
+		case reflect.Slice:
+			s := reflect.MakeSlice(field.Type(), len(g.order), len(g.order))
+			for j, cr := range g.order {
+				s.Index(j).Set(cr.finalize(child).Elem())
+			}
+			field.Set(s)
+		case reflect.Pointer:
+			field.Set(g.order[0].finalize(child))
+		case reflect.Struct:
+			field.Set(g.order[0].finalize(child).Elem())
+		}
+	}
+	return r.ptr
+}
+
+// keyOf turns a scanned pk target into a map key. isNull is true for SQL NULL.
+func keyOf(target any) (key any, isNull bool) {
+	switch t := target.(type) {
+	case *int64:
+		return *t, false
+	case **int64:
+		if *t == nil {
+			return nil, true
+		}
+		return **t, false
+	case *int:
+		return *t, false
+	case **int:
+		if *t == nil {
+			return nil, true
+		}
+		return **t, false
+	case *int32:
+		return *t, false
+	case **int32:
+		if *t == nil {
+			return nil, true
+		}
+		return **t, false
+	case *string:
+		return *t, false
+	case **string:
+		if *t == nil {
+			return nil, true
+		}
+		return **t, false
+	}
+
+	v := reflect.ValueOf(target).Elem()
+	for v.Kind() == reflect.Pointer {
+		if v.IsNil() {
+			return nil, true
+		}
+		v = v.Elem()
+	}
+	if v.Kind() == reflect.Slice && v.Type().Elem().Kind() == reflect.Uint8 {
+		if v.IsNil() {
+			return nil, true
+		}
+		return string(v.Bytes()), false
+	}
+	return v.Interface(), false
 }

@@ -4,8 +4,9 @@
 
 Scansion is a library for scanning SQL result sets into Go structs.
 Scansion currently supports the following libraries and scan sources:
-* [pgx](https://github.com/jackc/pgx) (pgx.Rows)
-* stdlib [database/sql](https://pkg.go.dev/database/sql) (*sql.Rows)
+* [pgx](https://github.com/jackc/pgx) (pgx.Rows), via [`pgxscan`](https://pkg.go.dev/github.com/dacohen/scansion/pgxscan)
+* stdlib [database/sql](https://pkg.go.dev/database/sql) (*sql.Rows), via [`stdlib`](https://pkg.go.dev/github.com/dacohen/scansion/stdlib)
+* Any other driver, by implementing [`scansion.Rows`](#other-drivers)
 
 How you generate your SQL is up to you.
 You can use an ORM, a query builder (e.g. [squirrel](https://github.com/Masterminds/squirrel)), or write it by hand. Scansion will process the results.
@@ -23,7 +24,7 @@ import (
     "context"
     "log"
 
-    "github.com/dacohen/scansion"
+    "github.com/dacohen/scansion/pgxscan"
     "github.com/jackc/pgx/v5"
 )
 
@@ -67,15 +68,32 @@ func main() {
     }
     
     var authors []Author
-    scanner := scansion.NewPgxScanner(rows)
+    scanner := pgxscan.NewScanner(rows)
     err = scanner.Scan(&authors)
     if err != nil {
         log.Fatalf("Error scanning result: %s", err)
     }
 }
-
-
 ```
+
+With `database/sql`, use `stdlib.NewScanner(rows)` instead.
+Both scanners close the rows when done, and return their driver's own "no rows" error
+(`pgx.ErrNoRows` / `sql.ErrNoRows`) for an empty result set.
+
+### Other drivers
+Scansion only needs a minimal cursor over the result set:
+
+```go
+type Rows interface {
+    Columns() ([]string, error) // column names, in order
+    Next() bool
+    Scan(dest ...any) error
+    Err() error
+}
+```
+
+Wrap anything that satisfies it with `scansion.NewRowsScanner(rows)`.
+It returns `scansion.ErrNoRows` for an empty result set, and leaves closing the rows to you.
 
 ## Key ideas
 
