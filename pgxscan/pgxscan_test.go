@@ -105,7 +105,7 @@ func TestPgxScan(t *testing.T) {
 				ID:     1,
 				Addr:   netip.MustParseAddr("10.0.0.1"),
 				Prefix: netip.MustParsePrefix("10.0.0.0/8"),
-				Backup: fixtures.ToPtr(netip.MustParseAddr("10.0.0.2")),
+				Backup: new(netip.MustParseAddr("10.0.0.2")),
 			},
 			{
 				ID:     2,

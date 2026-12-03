@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/dacohen/scansion"
-	"github.com/dacohen/scansion/internal/fixtures"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -71,7 +70,7 @@ func TestRowsScanner(t *testing.T) {
 		var owners []owner
 		require.NoError(t, scansion.NewRowsScanner(rows).Scan(&owners))
 		assert.Equal(t, []owner{
-			{ID: 1, Name: "Ada", Nick: fixtures.ToPtr("ada"), Pets: []pet{{ID: 10, Name: "Rex"}, {ID: 11, Name: "Tom"}}},
+			{ID: 1, Name: "Ada", Nick: new("ada"), Pets: []pet{{ID: 10, Name: "Rex"}, {ID: 11, Name: "Tom"}}},
 			{ID: 2, Name: "Bob"},
 		}, owners)
 	})

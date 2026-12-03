@@ -161,10 +161,6 @@ var SetupQueries = []string{
 	`INSERT INTO books_bookshelves (book_id, bookshelf_id) VALUES (1, 1), (2, 1), (3, 1), (3, 2)`,
 }
 
-func ToPtr[T any](val T) *T {
-	return &val
-}
-
 func getCreatedAt() time.Time {
 	createdAt, _ := time.Parse(time.RFC3339, `2023-01-02T15:04:05Z`)
 	return createdAt.In(time.Local)
@@ -196,9 +192,9 @@ var TestCases = []struct {
 		Expected: Author{
 			ID:         1,
 			Name:       "Neal Stephenson",
-			Publisher:  ToPtr("HarperCollins"),
+			Publisher:  new("HarperCollins"),
 			Pseudonyms: []string{"Neal S"},
-			WebsiteID:  ToPtr(int64(1)),
+			WebsiteID:  new(int64(1)),
 			Website: &Website{
 				ID:  1,
 				URL: "https://nealstephenson.com/",
@@ -248,9 +244,9 @@ var TestCases = []struct {
 			{
 				ID:         1,
 				Name:       "Neal Stephenson",
-				Publisher:  ToPtr("HarperCollins"),
+				Publisher:  new("HarperCollins"),
 				Pseudonyms: []string{"Neal S"},
-				WebsiteID:  ToPtr(int64(1)),
+				WebsiteID:  new(int64(1)),
 				Website: &Website{
 					ID:  1,
 					URL: "https://nealstephenson.com/",
@@ -283,7 +279,7 @@ var TestCases = []struct {
 				ID:         2,
 				Name:       "James Joyce",
 				Pseudonyms: []string{"Jamie J", "JJ"},
-				HometownID: ToPtr(int64(1)),
+				HometownID: new(int64(1)),
 				Hometown: &City{
 					ID:      1,
 					Name:    "Dublin",
@@ -330,9 +326,9 @@ var TestCases = []struct {
 			{
 				ID:         1,
 				Name:       "Neal Stephenson",
-				Publisher:  ToPtr("HarperCollins"),
+				Publisher:  new("HarperCollins"),
 				Pseudonyms: []string{"Neal S"},
-				WebsiteID:  ToPtr(int64(1)),
+				WebsiteID:  new(int64(1)),
 				Website: &Website{
 					ID:  1,
 					URL: "https://nealstephenson.com/",
@@ -377,7 +373,7 @@ var TestCases = []struct {
 				ID:         2,
 				Name:       "James Joyce",
 				Pseudonyms: []string{"Jamie J", "JJ"},
-				HometownID: ToPtr(int64(1)),
+				HometownID: new(int64(1)),
 				Hometown: &City{
 					ID:      1,
 					Name:    "Dublin",
@@ -430,9 +426,9 @@ var TestCases = []struct {
 				Author: Author{
 					ID:         1,
 					Name:       "Neal Stephenson",
-					Publisher:  ToPtr("HarperCollins"),
+					Publisher:  new("HarperCollins"),
 					Pseudonyms: []string{"Neal S"},
-					WebsiteID:  ToPtr(int64(1)),
+					WebsiteID:  new(int64(1)),
 					Website: &Website{
 						ID:  1,
 						URL: "https://nealstephenson.com/",
@@ -453,9 +449,9 @@ var TestCases = []struct {
 				Author: Author{
 					ID:         1,
 					Name:       "Neal Stephenson",
-					Publisher:  ToPtr("HarperCollins"),
+					Publisher:  new("HarperCollins"),
 					Pseudonyms: []string{"Neal S"},
-					WebsiteID:  ToPtr(int64(1)),
+					WebsiteID:  new(int64(1)),
 					Website: &Website{
 						ID:  1,
 						URL: "https://nealstephenson.com/",
@@ -477,7 +473,7 @@ var TestCases = []struct {
 					ID:         2,
 					Name:       "James Joyce",
 					Pseudonyms: []string{"Jamie J", "JJ"},
-					HometownID: ToPtr(int64(1)),
+					HometownID: new(int64(1)),
 					Timestamps: Timestamps{
 						CreatedAt: getCreatedAt(),
 					},
@@ -503,9 +499,9 @@ var TestCases = []struct {
 			Author: Author{
 				ID:         1,
 				Name:       "Neal Stephenson",
-				Publisher:  ToPtr("HarperCollins"),
+				Publisher:  new("HarperCollins"),
 				Pseudonyms: []string{"Neal S"},
-				WebsiteID:  ToPtr(int64(1)),
+				WebsiteID:  new(int64(1)),
 				Books: []Book{
 					{
 						ID:       1,
