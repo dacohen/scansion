@@ -74,23 +74,40 @@ func getPlan(rootType reflect.Type, isSlice bool) (*plan, error) {
 	return p.(*plan), nil
 }
 
-func newNode(typ reflect.Type, path string, depth int, kind reflect.Kind, optional bool, visited []reflect.Type) (*node, error) {
+func newNode(typ reflect.Type, path string, depth int, kind reflect.Kind, optional bool, parent *node) (*node, error) {
 	n := &node{
 		typ:      typ,
 		path:     path,
 		depth:    depth,
 		kind:     kind,
 		optional: optional,
+		parent:   parent,
 		fields:   make(map[string]fieldInfo),
 		byName:   make(map[string]*node),
 	}
-	if err := n.addFields(typ, nil, append(slices.Clip(visited), typ)); err != nil {
+	if err := n.addFields(typ, nil); err != nil {
 		return nil, err
 	}
 	return n, nil
 }
 
-func (n *node) addFields(typ reflect.Type, idxPrefix []int, visited []reflect.Type) error {
+// hasAncestor reports whether t is the type of any node above n.
+func (n *node) hasAncestor(t reflect.Type) bool {
+	for a := n.parent; a != nil; a = a.parent {
+		if a.typ == t {
+			return true
+		}
+	}
+	return false
+}
+
+func (n *node) addFields(typ reflect.Type, idxPrefix []int) error {
+	// A type that already appears among the ancestors closes a cycle (for
+	// example Author -> Books -> Book.Author). Collect only its flat fields:
+	// scan: directives can still resolve the path, but the plan doesn't
+	// recurse any further.
+	repeatedType := n.hasAncestor(n.typ)
+
 	for i := range typ.NumField() {
 		sf := typ.Field(i)
 		tag := sf.Tag.Get(dbTagName)
@@ -109,7 +126,7 @@ func (n *node) addFields(typ reflect.Type, idxPrefix []int, visited []reflect.Ty
 		flat := isFlat(sf.Type) || slices.Contains(options, dbTagOptionFlat)
 
 		if sf.Anonymous && sf.Type.Kind() == reflect.Struct && !flat {
-			if err := n.addFields(sf.Type, idx, visited); err != nil {
+			if err := n.addFields(sf.Type, idx); err != nil {
 				return err
 			}
 			continue
@@ -130,24 +147,25 @@ func (n *node) addFields(typ reflect.Type, idxPrefix []int, visited []reflect.Ty
 			continue
 		}
 
+		if repeatedType {
+			continue
+		}
+
 		kind := sf.Type.Kind()
 		elem := sf.Type
 		if kind == reflect.Slice || kind == reflect.Pointer {
 			elem = elem.Elem()
-		}
-		if slices.Contains(visited, elem) {
-			continue // break type cycles
 		}
 
 		childPath := name
 		if n.path != "" {
 			childPath = n.path + "." + name
 		}
-		child, err := newNode(elem, childPath, n.depth+1, kind, n.optional || kind != reflect.Struct, visited)
+
+		child, err := newNode(elem, childPath, n.depth+1, kind, n.optional || kind != reflect.Struct, n)
 		if err != nil {
 			return err
 		}
-		child.parent = n
 		child.fieldIdx = idx
 		child.childIdx = len(n.children)
 		n.children = append(n.children, child)
