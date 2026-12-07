@@ -82,3 +82,50 @@ func TestRowsScanner(t *testing.T) {
 		require.ErrorIs(t, scansion.NewRowsScanner(rows).Scan(&o), scansion.ErrNoRows)
 	})
 }
+
+type cycleBook struct {
+	ID     int64       `db:"id,pk"`
+	Title  string      `db:"title"`
+	Author cycleAuthor `db:"author"`
+}
+
+type cycleAuthor struct {
+	ID    int64       `db:"id,pk"`
+	Name  string      `db:"name"`
+	Books []cycleBook `db:"books"`
+}
+
+func TestRowsScannerCycle(t *testing.T) {
+	t.Run("author_root", func(t *testing.T) {
+		rows := &memRows{
+			columns: []string{"id", "name", "scan:books", "id", "title", "scan:books.author", "id", "name"},
+			data: [][]any{
+				{1, "Ada", 0, 10, "A", 0, 1, "Ada"},
+				{1, "Ada", 0, 11, "B", 0, 1, "Ada"},
+			},
+		}
+
+		var authors []cycleAuthor
+		require.NoError(t, scansion.NewRowsScanner(rows).Scan(&authors))
+		require.Len(t, authors, 1)
+		require.Len(t, authors[0].Books, 2)
+		assert.Equal(t, int64(1), authors[0].Books[0].Author.ID)
+		assert.Equal(t, "Ada", authors[0].Books[0].Author.Name)
+		assert.Equal(t, int64(1), authors[0].Books[1].Author.ID)
+	})
+
+	t.Run("book_root", func(t *testing.T) {
+		rows := &memRows{
+			columns: []string{"id", "title", "scan:author", "id", "name"},
+			data: [][]any{
+				{10, "A", 0, 1, "Ada"},
+			},
+		}
+
+		var books []cycleBook
+		require.NoError(t, scansion.NewRowsScanner(rows).Scan(&books))
+		require.Len(t, books, 1)
+		assert.Equal(t, int64(1), books[0].Author.ID)
+		assert.Equal(t, "Ada", books[0].Author.Name)
+	})
+}
